@@ -20,7 +20,43 @@ type OpenMeteoResponse = {
   };
 };
 
+type ForecastDayResult = {
+  date: string;
+  score: number;
+  slots: WeatherSlot[];
+};
+
+type ForecastResult = {
+  city: string;
+  timezone: string;
+  days: ForecastDayResult[];
+};
+
 const CACHE_DURATION_MS = 30 * 60 * 1000;
+
+function getTorontoDate(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Toronto",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+
+  return `${year}-${month}-${day}`;
+}
+
+function removePastDays(forecast: ForecastResult): ForecastResult {
+  const today = getTorontoDate();
+
+  return {
+    ...forecast,
+    days: forecast.days.filter((day) => day.date >= today),
+  };
+}
 
 function average(values: number[]) {
   if (values.length === 0) return 0;
@@ -127,7 +163,15 @@ export async function GET(request: NextRequest) {
         cacheAge >= 0 &&
         cacheAge < CACHE_DURATION_MS
       ) {
-        return NextResponse.json(cached.forecast);
+        const cachedForecast =
+          cached.forecast as ForecastResult;
+
+        const upcomingForecast =
+          removePastDays(cachedForecast);
+
+        if (upcomingForecast.days.length > 0) {
+          return NextResponse.json(upcomingForecast);
+        }
       }
     }
 
@@ -161,9 +205,13 @@ export async function GET(request: NextRequest) {
       throw new Error("Weather provider returned invalid data.");
     }
 
+    const today = getTorontoDate();
+
     const dates = [
       ...new Set(
-        forecast.hourly.time.map((time) => time.slice(0, 10))
+        forecast.hourly.time
+          .map((time) => time.slice(0, 10))
+          .filter((date) => date >= today)
       ),
     ];
 
@@ -189,9 +237,10 @@ export async function GET(request: NextRequest) {
       };
     });
 
+    // Rank days by weather suitability.
     days.sort((a, b) => b.score - a.score);
 
-    const result = {
+    const result: ForecastResult = {
       city: city.name,
       timezone: forecast.timezone,
       days,

@@ -39,6 +39,28 @@ type Forecast = {
   days: ForecastDay[];
 };
 
+type BookedForecast = {
+  score: number;
+  precipitationProbability: number;
+  precipitationMm: number;
+  temperatureC: number;
+  windKph: number;
+  cloudCover: number;
+};
+
+type CurrentForecast = {
+  label: string;
+  score: number;
+  startHour: number;
+  endHour: number;
+  precipitationProbability: number;
+  precipitationMm: number;
+  temperatureC: number;
+  windKph: number;
+  cloudCover: number;
+  reasons: string[];
+};
+
 type Showing = {
   id: string;
   address: string;
@@ -46,18 +68,20 @@ type Showing = {
   showing_date: string;
   time_slot: string;
   agent_name: string;
-  booked_forecast: WeatherSlot;
+  booked_forecast: BookedForecast;
+  current_forecast: CurrentForecast | null;
+  weather_comparison: {
+    isBadSinceBooked: boolean;
+    reasons: string[];
+  } | null;
 };
 
 function formatDate(date: string) {
-  return new Date(`${date}T12:00:00`).toLocaleDateString(
-    "en-CA",
-    {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    }
-  );
+  return new Date(`${date}T12:00:00`).toLocaleDateString("en-CA", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
 }
 
 export default function Home() {
@@ -65,9 +89,7 @@ export default function Home() {
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [showings, setShowings] = useState<Showing[]>([]);
   const [selectedDay, setSelectedDay] = useState("");
-  const [selectedSlot, setSelectedSlot] = useState<WeatherSlot | null>(
-    null
-  );
+  const [selectedSlot, setSelectedSlot] = useState<WeatherSlot | null>(null);
 
   const [address, setAddress] = useState("");
   const [agentName, setAgentName] = useState("");
@@ -105,9 +127,7 @@ export default function Home() {
     } catch (error) {
       setForecast(null);
       setWeatherError(
-        error instanceof Error
-          ? error.message
-          : "Unable to load weather."
+        error instanceof Error ? error.message : "Unable to load weather."
       );
     } finally {
       setWeatherLoading(false);
@@ -138,21 +158,21 @@ export default function Home() {
     }
   }, []);
 
- useEffect(() => {
-  const timer = window.setTimeout(() => {
-    void loadWeather();
-  }, 0);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadWeather();
+    }, 0);
 
-  return () => window.clearTimeout(timer);
-}, [loadWeather]);
+    return () => window.clearTimeout(timer);
+  }, [loadWeather]);
 
-useEffect(() => {
-  const timer = window.setTimeout(() => {
-    void loadShowings();
-  }, 0);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadShowings();
+    }, 0);
 
-  return () => window.clearTimeout(timer);
-}, [loadShowings]);
+    return () => window.clearTimeout(timer);
+  }, [loadShowings]);
 
   const activeDay = forecast?.days.find(
     (day) => day.date === selectedDay
@@ -161,8 +181,13 @@ useEffect(() => {
   async function saveShowing(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!selectedSlot || !selectedDay || !address.trim() || !agentName.trim()) {
-      setMessage("Please complete all showing details.");
+    if (!selectedSlot || !selectedDay) {
+      setMessage("Please select a date and weather time slot.");
+      return;
+    }
+
+    if (!address.trim() || !agentName.trim()) {
+      setMessage("Please enter the property address and agent name.");
       return;
     }
 
@@ -176,11 +201,11 @@ useEffect(() => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          address,
+          address: address.trim(),
           city,
           showingDate: selectedDay,
           timeSlot: selectedSlot.label,
-          agentName,
+          agentName: agentName.trim(),
           bookedForecast: {
             score: selectedSlot.score,
             precipitationProbability:
@@ -207,12 +232,20 @@ useEffect(() => {
       await loadShowings();
     } catch (error) {
       setMessage(
-        error instanceof Error
-          ? error.message
-          : "Unable to save showing."
+        error instanceof Error ? error.message : "Unable to save showing."
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  function submitShowingForm() {
+    const form = document.getElementById(
+      "showing-form"
+    ) as HTMLFormElement | null;
+
+    if (form) {
+      form.requestSubmit();
     }
   }
 
@@ -233,19 +266,14 @@ useEffect(() => {
           </div>
 
           <div className="w-full sm:w-64">
-            <label
-              htmlFor="city"
-              className="mb-1 block text-sm font-medium"
-            >
+            <label htmlFor="city" className="mb-1 block text-sm font-medium">
               Select city
             </label>
 
             <select
               id="city"
               value={city}
-              onChange={(event) =>
-                setCity(event.target.value as City)
-              }
+              onChange={(event) => setCity(event.target.value as City)}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500"
             >
               {CITIES.map((item) => (
@@ -269,6 +297,7 @@ useEffect(() => {
             </div>
 
             <button
+              type="button"
               onClick={() => void loadWeather()}
               disabled={weatherLoading}
               className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50"
@@ -288,6 +317,7 @@ useEffect(() => {
               <p className="font-semibold">Weather unavailable</p>
               <p className="mt-1 text-sm">{weatherError}</p>
               <button
+                type="button"
                 onClick={() => void loadWeather()}
                 className="mt-3 rounded-lg bg-red-700 px-4 py-2 text-sm text-white"
               >
@@ -307,6 +337,7 @@ useEffect(() => {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
                 {forecast.days.map((day, index) => (
                   <button
+                    type="button"
                     key={day.date}
                     onClick={() => {
                       setSelectedDay(day.date);
@@ -321,9 +352,7 @@ useEffect(() => {
                     <p className="text-xs font-semibold text-slate-500">
                       {index === 0 ? "BEST RANKED" : `RANK #${index + 1}`}
                     </p>
-                    <p className="mt-2 font-semibold">
-                      {formatDate(day.date)}
-                    </p>
+                    <p className="mt-2 font-semibold">{formatDate(day.date)}</p>
                     <p className="mt-2 text-2xl font-bold text-blue-700">
                       {day.score}
                       <span className="text-xs font-normal text-slate-500">
@@ -347,6 +376,7 @@ useEffect(() => {
                   <div className="mt-4 grid gap-4 md:grid-cols-3">
                     {activeDay.slots.map((slot) => (
                       <button
+                        type="button"
                         key={slot.label}
                         onClick={() => setSelectedSlot(slot)}
                         className={`rounded-xl border p-4 text-left ${
@@ -368,8 +398,12 @@ useEffect(() => {
 
                         <div className="mt-3 space-y-1 text-sm text-slate-600">
                           <p>Temperature: {slot.temperatureC.toFixed(1)}°C</p>
-                          <p>Rain chance: {slot.precipitationProbability}%</p>
-                          <p>Rainfall: {slot.precipitationMm.toFixed(1)} mm</p>
+                          <p>
+                            Rain chance: {slot.precipitationProbability}%
+                          </p>
+                          <p>
+                            Rainfall: {slot.precipitationMm.toFixed(1)} mm
+                          </p>
                           <p>Wind: {slot.windKph.toFixed(1)} km/h</p>
                           <p>Cloud cover: {slot.cloudCover.toFixed(0)}%</p>
                         </div>
@@ -403,7 +437,11 @@ useEffect(() => {
               Save a property visit with its booking-time weather.
             </p>
 
-            <form onSubmit={saveShowing} className="mt-5 space-y-4">
+            <form
+              id="showing-form"
+              onSubmit={saveShowing}
+              className="mt-5 space-y-4"
+            >
               <div>
                 <label
                   htmlFor="address"
@@ -459,14 +497,20 @@ useEffect(() => {
               {message && (
                 <p
                   role="status"
-                  className="text-sm font-medium text-blue-700"
+                  aria-live="polite"
+                  className={`text-sm font-medium ${
+                    message.includes("successfully")
+                      ? "text-green-700"
+                      : "text-red-700"
+                  }`}
                 >
                   {message}
                 </p>
               )}
 
               <button
-                type="submit"
+                type="button"
+                onClick={submitShowingForm}
                 disabled={saving || !selectedSlot || !selectedDay}
                 className="w-full rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -485,6 +529,7 @@ useEffect(() => {
               </div>
 
               <button
+                type="button"
                 onClick={() => void loadShowings()}
                 disabled={showingsLoading}
                 className="rounded-lg border px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50"
@@ -523,15 +568,86 @@ useEffect(() => {
                   className="rounded-lg border border-slate-200 p-4"
                 >
                   <h3 className="font-semibold">{showing.address}</h3>
+
                   <p className="mt-1 text-sm text-slate-500">
                     {showing.city} · {formatDate(showing.showing_date)}
                   </p>
+
                   <p className="mt-1 text-sm text-slate-600">
                     {showing.time_slot} · Agent: {showing.agent_name}
                   </p>
-                  <p className="mt-2 text-sm font-medium text-blue-700">
-                    Booking weather score: {showing.booked_forecast.score}/100
-                  </p>
+
+                  <div className="mt-3 rounded-lg bg-slate-50 p-3">
+                    <p className="text-sm font-medium text-blue-700">
+                      Booking weather score:{" "}
+                      {showing.booked_forecast.score}/100
+                    </p>
+
+                    {showing.current_forecast ? (
+                      <>
+                        <p className="mt-2 text-sm font-semibold text-slate-800">
+                          Current forecast:{" "}
+                          {showing.current_forecast.score}/100
+                        </p>
+
+                        <div className="mt-2 grid grid-cols-2 gap-2 text-sm text-slate-600">
+                          <p>
+                            Temperature:{" "}
+                            {showing.current_forecast.temperatureC.toFixed(1)}°C
+                          </p>
+                          <p>
+                            Rain chance:{" "}
+                            {showing.current_forecast.precipitationProbability}%
+                          </p>
+                          <p>
+                            Rainfall:{" "}
+                            {showing.current_forecast.precipitationMm.toFixed(1)} mm
+                          </p>
+                          <p>
+                            Wind: {showing.current_forecast.windKph.toFixed(1)} km/h
+                          </p>
+                          <p>
+                            Cloud cover:{" "}
+                            {showing.current_forecast.cloudCover.toFixed(0)}%
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="mt-2 text-sm text-slate-500">
+                        Current forecast unavailable for this date or time slot.
+                      </p>
+                    )}
+                  </div>
+
+                  {showing.weather_comparison?.isBadSinceBooked && (
+                    <div
+                      role="alert"
+                      className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3"
+                    >
+                      <p className="font-semibold text-red-800">
+                        Bad since booked
+                      </p>
+                      <p className="mt-1 text-sm text-red-700">
+                        Weather conditions have significantly worsened since
+                        this showing was booked.
+                      </p>
+                      {showing.weather_comparison.reasons.map((reason) => (
+                        <p
+                          key={reason}
+                          className="mt-1 text-sm text-red-700"
+                        >
+                          • {reason}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  {showing.weather_comparison &&
+                    !showing.weather_comparison.isBadSinceBooked && (
+                      <p className="mt-3 rounded-lg bg-green-50 p-3 text-sm font-medium text-green-800">
+                        Weather has not significantly worsened since booking.
+                      </p>
+                    )}
                 </article>
               ))}
             </div>
