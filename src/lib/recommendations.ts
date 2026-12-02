@@ -15,6 +15,20 @@ export type RankedSlot = WeatherSlot & {
   reasons: string[];
 };
 
+export type BookedForecast = {
+  score: number;
+  precipitationProbability: number;
+  precipitationMm: number;
+  temperatureC: number;
+  windKph: number;
+  cloudCover: number;
+};
+
+export type WeatherComparison = {
+  isBadSinceBooked: boolean;
+  reasons: string[];
+};
+
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 
@@ -79,4 +93,35 @@ export function rankWeatherSlots(slots: WeatherSlot[]): RankedSlot[] {
   return slots
     .map(scoreWeatherSlot)
     .sort((a, b) => b.score - a.score);
+}
+
+export function compareWeather(
+  booked: BookedForecast,
+  current: BookedForecast
+): WeatherComparison {
+  const reasons: string[] = [];
+
+  if (booked.score - current.score >= 15) {
+    reasons.push("Overall weather conditions have worsened");
+  }
+
+  if (
+    current.precipitationProbability -
+      booked.precipitationProbability >= 30
+  ) {
+    reasons.push("Chance of rain has increased significantly");
+  }
+
+  if (current.precipitationMm - booked.precipitationMm >= 2) {
+    reasons.push("Expected rainfall has increased");
+  }
+
+  if (current.windKph - booked.windKph >= 15) {
+    reasons.push("Wind speed has increased significantly");
+  }
+
+  return {
+    isBadSinceBooked: reasons.length > 0,
+    reasons,
+  };
 }

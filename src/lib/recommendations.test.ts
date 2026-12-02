@@ -1,6 +1,8 @@
 
 import { describe, expect, it } from "vitest";
+
 import {
+  compareWeather,
   rankWeatherSlots,
   scoreWeatherSlot,
   type WeatherSlot,
@@ -68,5 +70,70 @@ describe("rankWeatherSlots", () => {
 
   it("returns an empty array for no slots", () => {
     expect(rankWeatherSlots([])).toEqual([]);
+  });
+});
+
+describe("compareWeather", () => {
+  const booked = {
+    score: 90,
+    precipitationProbability: 5,
+    precipitationMm: 0,
+    temperatureC: 21,
+    windKph: 10,
+    cloudCover: 10,
+  };
+
+  it("flags a significant drop in weather score", () => {
+    const current = {
+      ...booked,
+      score: 70,
+    };
+
+    const result = compareWeather(booked, current);
+
+    expect(result.isBadSinceBooked).toBe(true);
+    expect(result.reasons).toContain(
+      "Overall weather conditions have worsened"
+    );
+  });
+
+  it("flags a significant increase in rain probability", () => {
+    const current = {
+      ...booked,
+      precipitationProbability: 40,
+    };
+
+    expect(
+      compareWeather(booked, current).isBadSinceBooked
+    ).toBe(true);
+  });
+
+  it("flags increased rainfall", () => {
+    const current = {
+      ...booked,
+      precipitationMm: 3,
+    };
+
+    expect(
+      compareWeather(booked, current).isBadSinceBooked
+    ).toBe(true);
+  });
+
+  it("flags significantly stronger winds", () => {
+    const current = {
+      ...booked,
+      windKph: 30,
+    };
+
+    expect(
+      compareWeather(booked, current).isBadSinceBooked
+    ).toBe(true);
+  });
+
+  it("does not flag unchanged weather", () => {
+    const result = compareWeather(booked, booked);
+
+    expect(result.isBadSinceBooked).toBe(false);
+    expect(result.reasons).toHaveLength(0);
   });
 });

@@ -1,12 +1,12 @@
 
 import { NextRequest, NextResponse } from "next/server";
+
 import { getCity } from "@/lib/cities";
+import { supabase } from "@/lib/supabase";
 import {
   rankWeatherSlots,
   type WeatherSlot,
 } from "@/lib/recommendations";
-
-
 
 type OpenMeteoResponse = {
   timezone: string;
@@ -20,9 +20,15 @@ type OpenMeteoResponse = {
   };
 };
 
+const CACHE_DURATION_MS = 30 * 60 * 1000;
+
 function average(values: number[]) {
   if (values.length === 0) return 0;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
+
+  return (
+    values.reduce((sum, value) => sum + value, 0) /
+    values.length
+  );
 }
 
 function buildSlots(
@@ -50,7 +56,9 @@ function buildSlots(
       .map(({ index }) => index);
 
     const getValues = (values: number[]) =>
-      indexes.map((index) => values[index]).filter(Number.isFinite);
+      indexes
+        .map((index) => values[index])
+        .filter(Number.isFinite);
 
     const precipitation = getValues(
       forecast.hourly.precipitation
@@ -99,6 +107,31 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    // Check the persistent Supabase weather cache.
+    const { data: cached, error: cacheError } = await supabase
+      .from("weather_cache")
+      .select("forecast, fetched_at")
+      .eq("city", city.name)
+      .maybeSingle();
+
+    if (cacheError) {
+      console.error("Weather cache lookup failed:", cacheError);
+    }
+
+    if (cached) {
+      const cacheAge =
+        Date.now() - new Date(cached.fetched_at).getTime();
+
+      if (
+        Number.isFinite(cacheAge) &&
+        cacheAge >= 0 &&
+        cacheAge < CACHE_DURATION_MS
+      ) {
+        return NextResponse.json(cached.forecast);
+      }
+    }
+
+    // Fetch a fresh forecast from Open-Meteo.
     const params = new URLSearchParams({
       latitude: String(city.latitude),
       longitude: String(city.longitude),
@@ -110,7 +143,7 @@ export async function GET(request: NextRequest) {
 
     const response = await fetch(
       `https://api.open-meteo.com/v1/forecast?${params.toString()}`,
-      { next: { revalidate: 1800 } }
+      { cache: "no-store" }
     );
 
     if (!response.ok) {
@@ -119,6 +152,14 @@ export async function GET(request: NextRequest) {
 
     const forecast =
       (await response.json()) as OpenMeteoResponse;
+
+    if (
+      !forecast.hourly ||
+      !Array.isArray(forecast.hourly.time) ||
+      forecast.hourly.time.length === 0
+    ) {
+      throw new Error("Weather provider returned invalid data.");
+    }
 
     const dates = [
       ...new Set(
@@ -134,8 +175,10 @@ export async function GET(request: NextRequest) {
       const dayScore =
         slots.length > 0
           ? Math.round(
-              slots.reduce((sum, slot) => sum + slot.score, 0) /
-                slots.length
+              slots.reduce(
+                (sum, slot) => sum + slot.score,
+                0
+              ) / slots.length
             )
           : 0;
 
@@ -148,16 +191,37 @@ export async function GET(request: NextRequest) {
 
     days.sort((a, b) => b.score - a.score);
 
-    return NextResponse.json({
+    const result = {
       city: city.name,
       timezone: forecast.timezone,
       days,
-    });
+    };
+
+    // Save the forecast in Supabase.
+    const { error: saveCacheError } = await supabase
+      .from("weather_cache")
+      .upsert({
+        city: city.name,
+        forecast: result,
+        fetched_at: new Date().toISOString(),
+      });
+
+    if (saveCacheError) {
+      console.error(
+        "Weather cache save failed:",
+        saveCacheError
+      );
+    }
+
+    return NextResponse.json(result);
   } catch (error) {
     console.error("Weather API error:", error);
 
     return NextResponse.json(
-      { error: "Unable to retrieve weather forecast. Please try again." },
+      {
+        error:
+          "Unable to retrieve weather forecast. Please try again.",
+      },
       { status: 502 }
     );
   }
